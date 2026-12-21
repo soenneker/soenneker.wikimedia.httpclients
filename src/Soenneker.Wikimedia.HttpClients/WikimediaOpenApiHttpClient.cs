@@ -16,9 +16,9 @@ public sealed class WikimediaOpenApiHttpClient : IWikimediaOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _cacheKey = $"{nameof(WikimediaOpenApiHttpClient)}-{Guid.NewGuid():N}";
+    private readonly string _cacheKey = CreateCacheKey();
 
-    private const string _prodBaseUrl = "https://api.wikimedia.org/";
+    private static readonly Uri _prodBaseAddress = new("https://api.wikimedia.org/");
 
     public WikimediaOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -28,17 +28,18 @@ public sealed class WikimediaOpenApiHttpClient : IWikimediaOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_cacheKey, (config: _config, baseUrl: _config["Wikimedia:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_cacheKey, _config, static config =>
         {
-            string accessToken = state.config["Wikimedia:AccessToken"] ?? state.config.GetStringStrict("Wikimedia:ApiKey");
-            var userAgent = state.config.GetStringStrict("Wikimedia:UserAgent");
-            string authHeaderName = state.config["Wikimedia:AuthHeaderName"] ?? "Authorization";
-            string authHeaderValueTemplate = state.config["Wikimedia:AuthHeaderValueTemplate"] ?? "Bearer {token}";
-            string authHeaderValue = authHeaderValueTemplate.Replace("{token}", accessToken, StringComparison.Ordinal);
+            string? baseUrl = config["Wikimedia:ClientBaseUrl"];
+            string accessToken = config["Wikimedia:AccessToken"] ?? config.GetStringStrict("Wikimedia:ApiKey");
+            var userAgent = config.GetStringStrict("Wikimedia:UserAgent");
+            string authHeaderName = config["Wikimedia:AuthHeaderName"] ?? "Authorization";
+            string? template = config["Wikimedia:AuthHeaderValueTemplate"];
+            string authHeaderValue = template is null ? "Bearer " + accessToken : template.Replace("{token}", accessToken, StringComparison.Ordinal);
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     {authHeaderName, authHeaderValue},
@@ -46,6 +47,13 @@ public sealed class WikimediaOpenApiHttpClient : IWikimediaOpenApiHttpClient
                 }
             };
         }, cancellationToken);
+    }
+
+    private static string CreateCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
